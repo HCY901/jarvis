@@ -95,6 +95,13 @@ def _resolve_font_families(root):
         FONT_DISPLAY_FAMILY = FONT_BODY_FAMILY if FONT_BODY_FAMILY == "Grift" else fallback
 
 
+def _app_version() -> str:
+    try:
+        return (BASE_DIR / "version.txt").read_text(encoding="utf-8").strip() or "?"
+    except Exception:
+        return "?"
+
+
 def font_body(size: int):
     return (FONT_BODY_FAMILY, size)
 
@@ -629,6 +636,7 @@ class JarvisUI:
         self._build_mute_button()
         self._build_pause_button()
         self._build_shutdown_button()
+        self._build_update_button()
         self._build_settings_panel()
         self._build_voice_selector(self._settings_body)
         self._build_sfx_button(self._settings_body)
@@ -778,6 +786,54 @@ class JarvisUI:
             c.create_line(bx, by, bx, by+sy*bl, fill=C_RED, width=2)
         c.create_text(BW//2, BH//2, text="⏻  KAPAT",
                       fill=C_RED, font=font_display(11))
+
+    # ── Güncelle butonu ──────────────────────────────────────────────────────
+    def _build_update_button(self):
+        BW, BH = 126, 36
+        self._update_canvas = tk.Canvas(
+            self.root, width=BW, height=BH,
+            bg=C_BG, highlightthickness=0, cursor="hand2")
+        self._update_canvas.bind("<Button-1>", lambda e: self._manual_update())
+        self._update_busy = False
+        self._draw_update_button()
+
+    def _draw_update_button(self, label: str = "⟳  GÜNCELLE"):
+        c = self._update_canvas
+        BW, BH = int(c["width"]), int(c["height"])
+        c.delete("all")
+        bl = 6
+        for bx, by, sx, sy in [(0, 0, 1, 1), (BW, 0, -1, 1), (0, BH, 1, -1), (BW, BH, -1, -1)]:
+            c.create_line(bx, by, bx + sx * bl, by, fill=C_GOLD, width=2)
+            c.create_line(bx, by, bx, by + sy * bl, fill=C_GOLD, width=2)
+        c.create_text(BW // 2, BH // 2, text=label, fill=C_GOLD, font=font_body_bold(10))
+
+    def _manual_update(self):
+        if self._update_busy:
+            return
+        self._update_busy = True
+        self._draw_update_button("KONTROL...")
+        self.write_log("SYS: Güncellemeler kontrol ediliyor...")
+
+        def worker():
+            try:
+                import updater
+                status, info = updater.check_status()
+            except Exception as exc:
+                status, info = "error", str(exc)
+
+            def done():
+                self._update_busy = False
+                self._draw_update_button()
+                if status == "update":
+                    self._prompt_update(info)
+                elif status == "current":
+                    self.write_log(f"SYS: Zaten en son sürümdesin (v{info}).")
+                else:
+                    self.write_log(f"ERR: Güncelleme kontrol edilemedi — {info}")
+
+            self.root.after(0, done)
+
+        threading.Thread(target=worker, daemon=True).start()
 
     def _build_settings_panel(self):
         geo = self._settings_geometry
@@ -1247,13 +1303,15 @@ class JarvisUI:
         mute_w = 126
         pause_w = 126
         shutdown_w = int(self._shutdown_canvas["width"])
-        total = mute_w + pause_w + shutdown_w + gap * 2
+        update_w = int(self._update_canvas["width"])
+        total = mute_w + pause_w + shutdown_w + update_w + gap * 3
         start_x = self.FCX - total // 2
         row1_y = self.CTRL_Y + 20
 
         self._mute_canvas.place(x=start_x, y=row1_y)
         self._pause_canvas.place(x=start_x + mute_w + gap, y=row1_y)
         self._shutdown_canvas.place(x=start_x + mute_w + pause_w + gap * 2, y=row1_y)
+        self._update_canvas.place(x=start_x + mute_w + pause_w + shutdown_w + gap * 3, y=row1_y)
 
         geo = self._settings_geometry
         panel_x = geo["panel_x"]
@@ -2058,7 +2116,7 @@ class JarvisUI:
         c.create_rectangle(0, H-FOOTER_H, W, H, fill="#010a0a", outline="")
         c.create_line(0, H-FOOTER_H, W, H-FOOTER_H, fill=C_DIM, width=1)
         c.create_text(W//2, H-13, fill=C_DIM, font=font_body(9),
-                      text="JARVIS · Windows Sürümü · Gerçek Zamanlı Ses Çekirdeği")
+                      text="JARVIS v" + _app_version() + " · Windows Sürümü · Gerçek Zamanlı Ses Çekirdeği")
         c.create_text(W-18, H-13, fill=C_DIM, font=font_body(9),
                       text="[F4] SESSİZ  [F5] DURAKLAT  [ESC] ÇIKIŞ", anchor="e")
 

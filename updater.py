@@ -63,6 +63,22 @@ def check_for_update(timeout: int = 8) -> str | None:
     return None
 
 
+def check_status(timeout: int = 10) -> tuple[str, str]:
+    """('update', yeni_surum) | ('current', surum) | ('error', mesaj)"""
+    try:
+        resp = requests.get(RAW_VERSION_URL, timeout=timeout, headers={"Cache-Control": "no-cache"})
+    except Exception as exc:
+        return "error", f"İnternete/GitHub'a ulaşılamadı ({type(exc).__name__})."
+    if resp.status_code == 404:
+        return "error", "Güncelleme deposu bulunamadı (henüz yayımlanmamış olabilir)."
+    if resp.status_code != 200:
+        return "error", f"GitHub yanıtı beklenmedik: {resp.status_code}"
+    remote = (resp.text.strip().splitlines() or [""])[0].strip()
+    if remote and _parse(remote) > _parse(local_version()):
+        return "update", remote
+    return "current", local_version()
+
+
 def _is_protected(rel: str) -> bool:
     if rel in MEMORY_CODE_FILES:
         return False
