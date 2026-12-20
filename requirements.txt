@@ -1,0 +1,8 @@
+# JARVIS — Gerekli paketler (Windows)
+google-genai
+SpeechRecognition
+pyaudio
+psutil
+Pillow
+requests
+pyautogui
