@@ -14,3 +14,4 @@ memory/phone_book.json
 memory/calendar_store.json
 .update_backup/
 *.png.tmp
+python313/

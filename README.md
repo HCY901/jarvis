@@ -3,9 +3,8 @@
 Gerçek zamanlı sesli yapay zeka asistanı — Gemini tabanlı, Windows için.
 
 ## Kurulum
-1. Python 3.11 veya daha yenisini kur (https://www.python.org/downloads/windows/ — "Add python.exe to PATH" kutusunu işaretle).
-2. `setup.bat` dosyasına çift tıkla.
-3. `run.bat` ile başlat; ilk açılışta Gemini API anahtarını gir (https://aistudio.google.com/apikey).
+1. `setup.bat` dosyasına çift tıkla. Uygun bir Python (3.11-3.13) yoksa kendisi JARVIS klasörüne kurar; başka Python'lara dokunmaz, yönetici izni gerekmez.
+2. `run.bat` ile başlat; ilk açılışta Gemini API anahtarını gir (https://aistudio.google.com/apikey).
 
 Yönetici yetkisiyle başlatmak için `run_admin.bat`.
 
