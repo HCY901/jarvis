@@ -17,6 +17,7 @@ DEFAULT_CONFIG = {
     "youtube_channel_handle": "",
     "email_address": "",
     "email_password": "",
+    "mic_device": "",
 }
 
 

@@ -4,5 +4,6 @@
   "youtube_api_key": "",
   "youtube_channel_handle": "",
   "email_address": "",
-  "email_password": ""
+  "email_password": "",
+  "mic_device": ""
 }

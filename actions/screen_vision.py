@@ -328,6 +328,12 @@ def _is_transient_vision_error(exc: Exception) -> bool:
     return any(marker in message for marker in transient_markers)
 
 
+def _is_model_unavailable_error(exc: Exception) -> bool:
+    message = str(exc or "").lower()
+    markers = ("404", "not found", "no longer available", "is not supported", "deprecated", "does not exist")
+    return any(marker in message for marker in markers)
+
+
 def _is_quota_vision_error(exc: Exception) -> bool:
     message = str(exc or "").lower()
     quota_markers = (
@@ -361,31 +367,54 @@ def _analyze_with_gemini(query: str, image_path: Path, owner_name: str, window_t
     retry_delays = (0.9, 1.8, 3.0)
     last_error: Exception | None = None
 
-    for model_name in VISION_MODELS:
-        for attempt, delay in enumerate(retry_delays, start=1):
-            try:
-                response = client.models.generate_content(
-                    model=model_name,
-                    contents=[
-                        types.Part.from_text(text=prompt),
-                        image_part,
-                    ],
-                    config=types.GenerateContentConfig(
-                        temperature=0.2,
-                    ),
-                )
-                merged = _extract_response_text(response)
-                if merged:
-                    return merged
-                raise RuntimeError("Gemini gecerli bir ekran analizi metni dondurmedi.")
-            except Exception as exc:
-                last_error = exc
-                if attempt < len(retry_delays) and _is_transient_vision_error(exc):
-                    time.sleep(delay)
-                    continue
-                if _is_transient_vision_error(exc):
-                    break
-                raise RuntimeError(_friendly_vision_error(exc)) from exc
+    def run_models(models) -> str | None:
+        nonlocal last_error
+        for model_name in models:
+            for attempt, delay in enumerate(retry_delays, start=1):
+                try:
+                    response = client.models.generate_content(
+                        model=model_name,
+                        contents=[types.Part.from_text(text=prompt), image_part],
+                        config=types.GenerateContentConfig(temperature=0.2),
+                    )
+                    merged = _extract_response_text(response)
+                    if merged:
+                        return merged
+                    raise RuntimeError("Gemini gecerli bir ekran analizi metni dondurmedi.")
+                except Exception as exc:
+                    last_error = exc
+                    if _is_model_unavailable_error(exc):
+                        break  # bu model yok/kaldirilmis: siradakine gec
+                    if attempt < len(retry_delays) and _is_transient_vision_error(exc):
+                        time.sleep(delay)
+                        continue
+                    if _is_transient_vision_error(exc):
+                        break
+                    raise RuntimeError(_friendly_vision_error(exc)) from exc
+        return None
+
+    result = run_models(VISION_MODELS)
+    if result:
+        return result
+
+    # Sabit modellerin hepsi kaldirilmissa: hesabin gercekte erisebildigi modelleri kesfet
+    if last_error is not None and _is_model_unavailable_error(last_error):
+        try:
+            discovered = []
+            for model in client.models.list():
+                name = getattr(model, "name", "") or ""
+                actions = getattr(model, "supported_actions", None) or []
+                low = name.lower()
+                if "flash" in low and "generateContent" in actions and not any(
+                    bad in low for bad in ("live", "tts", "image", "audio", "embed", "thinking", "learnlm", "robotics")
+                ):
+                    discovered.append(name)
+            discovered = [m for m in sorted(set(discovered), reverse=True) if m not in VISION_MODELS][:4]
+        except Exception:
+            discovered = []
+        result = run_models(discovered)
+        if result:
+            return result
 
     assert last_error is not None
     raise RuntimeError(_friendly_vision_error(last_error))

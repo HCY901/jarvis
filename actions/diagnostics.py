@@ -10,7 +10,7 @@ import socket
 import subprocess
 import time
 
-from app_config import get_app_config_value
+from app_config import get_app_config_value, save_app_config
 from platform_utils import NO_WINDOW, open_target
 
 
@@ -114,6 +114,24 @@ def _app_report() -> list[str]:
     except Exception:
         pass
     return lines
+
+
+def set_microphone(device: str = "auto") -> str:
+    """Kullanılacak mikrofonu seçer (ad parçası). 'auto' otomatik seçime döner. Birkaç saniyede uygulanır."""
+    device = (device or "auto").strip()
+    if device.lower() in ("auto", "otomatik", ""):
+        save_app_config({"mic_device": ""})
+        return "Mikrofon otomatik seçime döndü; birkaç saniye içinde uygulanır."
+    try:
+        import sounddevice as sd
+        names = [d["name"] for d in sd.query_devices() if d["max_input_channels"] > 0]
+    except Exception as exc:
+        return f"Cihazlar okunamadı: {exc}"
+    matches = [n for n in names if device.lower() in n.lower()]
+    if not matches:
+        return "Eşleşen mikrofon yok. Mevcutlar: " + "; ".join(dict.fromkeys(names))
+    save_app_config({"mic_device": device})
+    return f"Mikrofon '{matches[0]}' olarak seçildi; birkaç saniye içinde yeniden bağlanıp kullanır."
 
 
 SETTINGS_PAGES = {

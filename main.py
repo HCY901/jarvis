@@ -44,7 +44,7 @@ from actions.software import install_program
 from actions import software as _software
 from actions.web import web_research
 from actions.computer import computer_control
-from actions.diagnostics import diagnose_system
+from actions.diagnostics import diagnose_system, set_microphone
 from actions.mail import send_email, read_emails, configure_email
 
 # ── Paths ───────────────────────────────────────────────────────────────────
@@ -64,22 +64,55 @@ RECV_SAMPLE_RATE = 24000
 CHUNK_SIZE       = 1024
 
 
+VIRTUAL_MIC_WORDS = (
+    "sonar", "voicemeeter", "vb-audio", "cable", "stereo mix", "stereo kar", "eşleştirici", "eslestirici",
+    "mapper", "loopback", "steam streaming", "virtual", "sanal", "birincil ses yakalama", "primary sound capture",
+)
+
+
+def _is_virtual_mic(name: str) -> bool:
+    low = (name or "").lower()
+    return any(word in low for word in VIRTUAL_MIC_WORDS)
+
+
+def _preferred_mic_name() -> str:
+    return str(get_app_config_value("mic_device", "") or "").strip().lower()
+
+
 def _input_candidates() -> list:
-    """Denenecek mikrofonlar: önce Windows varsayılanı, sonra diğer giriş cihazları."""
-    order = []
+    """Denenecek mikrofonlar: seçilen > varsayılan (gerçekse) > diğer gerçek cihazlar > sanal cihazlar."""
+    try:
+        devices = sd.query_devices()
+    except Exception:
+        return [None]
     try:
         default_in = sd.default.device[0]
-        if default_in is not None and default_in >= 0:
-            order.append(int(default_in))
     except Exception:
-        pass
-    try:
-        for idx, dev in enumerate(sd.query_devices()):
-            if dev["max_input_channels"] > 0 and idx not in order:
-                order.append(idx)
-    except Exception:
-        pass
-    return order or [None]
+        default_in = None
+
+    inputs = [(i, d["name"]) for i, d in enumerate(devices) if d["max_input_channels"] > 0]
+    preferred = _preferred_mic_name()
+    ordered, seen = [], set()
+
+    def add(idx, name):
+        key = name.lower()[:24]
+        if idx not in [o for o in ordered] and key not in seen:
+            ordered.append(idx)
+            seen.add(key)
+
+    if preferred:
+        for i, name in inputs:
+            if preferred in name.lower():
+                add(i, name)
+    names = dict(inputs)
+    if default_in in names and not _is_virtual_mic(names[default_in]):
+        add(default_in, names[default_in])
+    for i, name in inputs:
+        if not _is_virtual_mic(name):
+            add(i, name)
+    for i, name in inputs:
+        add(i, name)
+    return ordered or [None]
 
 
 def _open_input_stream(device=None):
@@ -444,6 +477,19 @@ TOOL_DECLARATIONS = [
                 "topic": {"type": "STRING", "description": "microphone | speaker | internet | app | all"},
                 "open_settings": {"type": "BOOLEAN", "description": "true ise ilgili Windows ayar sayfasını açar"}
             }
+        }
+    },
+    {
+        "name": "set_microphone",
+        "description": (
+            "Kullanılacak mikrofonu değiştirir. diagnose_system çıktısındaki cihaz adının bir parçasını ver "
+            "(örn. 'G435', 'Realtek', 'USB'); 'auto' otomatik seçime döner. Sanal cihazlardan (Sonar, Voicemeeter) "
+            "ses gelmiyorsa gerçek mikrofonu seç."
+        ),
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {"device": {"type": "STRING", "description": "Mikrofon adı parçası veya 'auto'"}},
+            "required": ["device"]
         }
     },
     {
@@ -868,7 +914,7 @@ class JarvisLive:
 
         user_name = get_user_name(memory)
         if user_name:
-            user_ctx = f"[KULLANICI]\nAdı: {user_name}. Ona adıyla hitap et.\n\n"
+            user_ctx = f"[KULLANICI]\nAdı: {user_name}. Ona sadece adıyla hitap et; 'Bey' veya 'Hanım' ekleme, cinsiyet varsayma.\n\n"
         else:
             user_ctx = (
                 "[KULLANICI]\nKullanıcının adını henüz bilmiyorsun. İlk konuşmada kendini kısaca tanıt ve "
@@ -1060,6 +1106,10 @@ class JarvisLive:
                         args.get("topic", "all"), bool(args.get("open_settings", False))))
                 result = r or "Teşhis tamamlandı."
 
+            elif name == "set_microphone":
+                r = await loop.run_in_executor(None, lambda: set_microphone(args.get("device", "auto")))
+                result = r or "Tamam."
+
             elif name == "send_email":
                 r = await loop.run_in_executor(
                     None, lambda: send_email(
@@ -1164,51 +1214,92 @@ class JarvisLive:
             msg = await self.out_queue.get()
             await self.session.send_realtime_input(media=msg)
 
+    async def _pump_mic(self, stream, device, can_switch: bool, preferred: str) -> str:
+        """Mikrofonu okuyup gönderir. 'dead' (ses yok, sonraki cihaza geç) veya 'changed' (cihaz seçimi değişti) döner."""
+        loop = asyncio.get_event_loop()
+        started = loop.time()
+        loudest, any_signal, warned = 0, False, False
+        last_cfg_check = started
+        while True:
+            raw, _overflow = await asyncio.to_thread(stream.read, CHUNK_SIZE)
+            data = bytes(raw)
+            now = loop.time()
+
+            if not warned:
+                peak = _peak(data)
+                loudest = max(loudest, peak)
+                any_signal = any_signal or peak > 0
+                if loudest >= 200:
+                    warned = True  # ses geliyor, sorun yok
+                elif not any_signal and now - started > 4 and can_switch:
+                    return "dead"
+                elif now - started > 12:
+                    warned = True
+                    self.ui.write_log(
+                        "ERR: Mikrofondan ses gelmiyor. Windows'ta Ayarlar > Ses > Giriş bölümünden doğru "
+                        "mikrofonu seç, sesini kontrol et ve Gizlilik > Mikrofon iznini aç. "
+                        "JARVIS'e 'mikrofonumu kontrol et' diyebilirsin."
+                    )
+
+            if now - last_cfg_check > 3:
+                last_cfg_check = now
+                if _preferred_mic_name() != preferred:
+                    return "changed"
+
+            with self._speaking_lock:
+                jarvis_speaking = self._is_speaking
+            if not jarvis_speaking and not self.ui.muted and not self._paused:
+                await self.out_queue.put({"data": data, "mime_type": "audio/pcm"})
+
     async def _listen_audio(self):
         print("[JARVIS] 🎤 Mikrofon başladı")
-        stream, chosen, last_error = None, None, None
-        for device in _input_candidates():
-            try:
-                stream = await asyncio.to_thread(_open_input_stream, device)
-                chosen = device
-                break
-            except Exception as exc:
-                last_error = exc
-        if stream is None:
-            self.ui.write_log(
-                "ERR: Mikrofon açılamadı — bağlı bir mikrofon yok ya da Windows erişime izin vermiyor. "
-                "Ayarlar > Gizlilik ve güvenlik > Mikrofon bölümünde 'Masaüstü uygulamalarının mikrofona "
-                f"erişmesine izin ver' seçeneğini aç. ({last_error})"
-            )
-            raise RuntimeError(f"Mikrofon açılamadı: {last_error}")
-
-        self.ui.write_log(f"SYS: Mikrofon: {_device_name(chosen)}")
-        started = asyncio.get_event_loop().time()
-        loudest, warned = 0, False
         try:
             while True:
-                raw, _overflow = await asyncio.to_thread(stream.read, CHUNK_SIZE)
-                data = bytes(raw)
-                if not warned:
-                    loudest = max(loudest, _peak(data))
-                    if loudest >= 200:
-                        warned = True  # ses geliyor, sorun yok
-                    elif asyncio.get_event_loop().time() - started > 12:
-                        warned = True
-                        self.ui.write_log(
-                            "ERR: Mikrofondan ses gelmiyor. Windows'ta Ayarlar > Ses > Giriş bölümünden doğru "
-                            "mikrofonu seç, sesini kontrol et ve Gizlilik > Mikrofon iznini aç."
-                        )
-                with self._speaking_lock:
-                    jarvis_speaking = self._is_speaking
-                if not jarvis_speaking and not self.ui.muted and not self._paused:
-                    await self.out_queue.put({"data": data, "mime_type": "audio/pcm"})
+                preferred = _preferred_mic_name()
+                candidates = _input_candidates()
+                opened_any, last_error, outcome = False, None, ""
+                for position, device in enumerate(candidates):
+                    try:
+                        stream = await asyncio.to_thread(_open_input_stream, device)
+                    except Exception as exc:
+                        last_error = exc
+                        continue
+                    opened_any = True
+                    self.ui.write_log(f"SYS: Mikrofon: {_device_name(device)}")
+                    can_switch = position < len(candidates) - 1
+                    try:
+                        outcome = await self._pump_mic(stream, device, can_switch, preferred)
+                    finally:
+                        stream.close()
+                    if outcome == "dead":
+                        self.ui.write_log(f"SYS: {_device_name(device)} sessiz, başka mikrofon deneniyor...")
+                        continue
+                    break  # 'changed': baştan seç
+
+                if outcome == "changed":
+                    self.ui.write_log("SYS: Mikrofon seçimi değişti, yeniden başlatılıyor...")
+                    continue
+                if not opened_any:
+                    self.ui.write_log(
+                        "ERR: Mikrofon açılamadı — bağlı bir mikrofon yok ya da Windows erişime izin vermiyor. "
+                        "Ayarlar > Gizlilik ve güvenlik > Mikrofon bölümünde 'Masaüstü uygulamalarının mikrofona "
+                        f"erişmesine izin ver' seçeneğini aç. ({last_error})"
+                    )
+                    raise RuntimeError(f"Mikrofon açılamadı: {last_error}")
+                # Tüm cihazlar sessizdi: ilk adayla devam et ve kullanıcıyı uyar
+                self.ui.write_log(
+                    "ERR: Hiçbir mikrofondan ses gelmiyor. Mikrofon fiziksel olarak kapalı/sessizde olabilir "
+                    "ya da Windows izni kapalı. 'mikrofonumu kontrol et' de."
+                )
+                stream = await asyncio.to_thread(_open_input_stream, candidates[0])
+                try:
+                    outcome = await self._pump_mic(stream, candidates[0], False, preferred)
+                finally:
+                    stream.close()
         except Exception as e:
             print(f"[JARVIS] ❌ Mikrofon: {e}")
             self.ui.write_log(f"ERR: Mikrofon hatası — {e}")
             raise
-        finally:
-            stream.close()
 
     async def _receive_audio(self):
         print("[JARVIS] 👂 Alım başladı")
