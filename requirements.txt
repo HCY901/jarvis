@@ -1,7 +1,6 @@
 # JARVIS — Gerekli paketler (Windows)
 google-genai
-SpeechRecognition
-pyaudio
+sounddevice
 psutil
 Pillow
 requests

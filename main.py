@@ -19,7 +19,7 @@ from platform_utils import IS_WIN, setup_console_encoding, enable_dpi_awareness,
 setup_console_encoding()
 enable_dpi_awareness()
 
-import pyaudio  # type: ignore[reportMissingModuleSource]
+import sounddevice as sd  # type: ignore[reportMissingImports]
 from google import genai  # type: ignore[reportMissingImports]
 from google.genai import types  # type: ignore[reportMissingImports]
 
@@ -55,12 +55,25 @@ CONTROL_TOKEN_RE = re.compile(r"<ctrl\d+>", re.IGNORECASE)
 LIVE_MODEL = "models/gemini-2.5-flash-native-audio-latest"
 
 # ── Audio ───────────────────────────────────────────────────────────────────
-FORMAT           = pyaudio.paInt16
 CHANNELS         = 1
 SEND_SAMPLE_RATE = 16000
 RECV_SAMPLE_RATE = 24000
 CHUNK_SIZE       = 1024
-pya              = pyaudio.PyAudio()
+
+
+def _open_input_stream():
+    stream = sd.RawInputStream(
+        samplerate=SEND_SAMPLE_RATE, channels=CHANNELS, dtype="int16",
+        blocksize=CHUNK_SIZE)
+    stream.start()
+    return stream
+
+
+def _open_output_stream():
+    stream = sd.RawOutputStream(
+        samplerate=RECV_SAMPLE_RATE, channels=CHANNELS, dtype="int16")
+    stream.start()
+    return stream
 
 # ── Tool tanımları ──────────────────────────────────────────────────────────
 TOOL_DECLARATIONS = [
@@ -1072,16 +1085,11 @@ class JarvisLive:
 
     async def _listen_audio(self):
         print("[JARVIS] 🎤 Mikrofon başladı")
-        stream = await asyncio.to_thread(
-            pya.open,
-            format=FORMAT, channels=CHANNELS,
-            rate=SEND_SAMPLE_RATE, input=True,
-            frames_per_buffer=CHUNK_SIZE,
-        )
+        stream = await asyncio.to_thread(_open_input_stream)
         try:
             while True:
-                data = await asyncio.to_thread(
-                    stream.read, CHUNK_SIZE, exception_on_overflow=False)
+                raw, _overflow = await asyncio.to_thread(stream.read, CHUNK_SIZE)
+                data = bytes(raw)
                 with self._speaking_lock:
                     jarvis_speaking = self._is_speaking
                 if not jarvis_speaking and not self.ui.muted and not self._paused:
@@ -1168,11 +1176,7 @@ class JarvisLive:
 
     async def _play_audio(self):
         print("[JARVIS] 🔊 Ses çalma başladı")
-        stream = await asyncio.to_thread(
-            pya.open,
-            format=FORMAT, channels=CHANNELS,
-            rate=RECV_SAMPLE_RATE, output=True,
-        )
+        stream = await asyncio.to_thread(_open_output_stream)
         try:
             while True:
                 chunk = await self.audio_in_queue.get()
