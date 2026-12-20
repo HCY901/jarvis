@@ -25,6 +25,8 @@ from google.genai import types  # type: ignore[reportMissingImports]
 
 from app_config import get_app_config_value
 from ui import JarvisUI
+from memory import long_term
+from actions.windows_tools import windows_control, start_alarm_loop
 from memory.memory_manager import (
     load_memory, update_memory, delete_memory, format_memory_for_prompt, get_user_name, set_user_name,
 )
@@ -637,6 +639,29 @@ TOOL_DECLARATIONS = [
         }
     },
     {
+        "name": "recall_memory",
+        "description": "Geçmiş konuşmalarda ve uzun süreli hafızada arama yapar. Kullanıcı 'daha önce ne konuşmuştuk', 'geçen sefer ... demiştim', 'hatırlıyor musun' derse HEMEN çağır; uydurma, sonucu aktar.",
+        "parameters": {"type": "OBJECT", "properties": {
+            "query": {"type": "STRING", "description": "Aranacak konu/anahtar kelimeler; tüm geçmiş için boş bırak"}}, "required": []}
+    },
+    {
+        "name": "forget_conversations",
+        "description": "Kayıtlı tüm konuşma geçmişini ve özetleri siler. Yalnızca kullanıcı açıkça 'konuşma geçmişimi sil' derse çağır.",
+        "parameters": {"type": "OBJECT", "properties": {}}
+    },
+    {
+        "name": "windows_control",
+        "description": (
+            "Windows entegrasyonu. action: clipboard_get (panodaki metni oku), clipboard_set (text'i panoya koy), "
+            "notify (title+text ile Windows bildirimi), autostart (value: on/off/boş=durum; Windows ile açılışta başlat), "
+            "theme (value: koyu/açık/toggle), brightness (value: 0-100, boş=oku), battery, "
+            "windows (açık pencereleri listele), window_minimize/window_maximize/window_restore/window_focus/window_close (title: pencere başlığından parça)."
+        ),
+        "parameters": {"type": "OBJECT", "properties": {
+            "action": {"type": "STRING"}, "text": {"type": "STRING"},
+            "title": {"type": "STRING"}, "value": {"type": "STRING"}}, "required": ["action"]}
+    },
+    {
         "name": "set_user_name",
         "description": "Kullanıcının adını kaydeder; ona bundan sonra bu adla hitap edersin. Ad öğrenince veya değişince çağır.",
         "parameters": {
@@ -767,6 +792,8 @@ class JarvisLive:
         self.ui.on_effects_state_change = self._on_effects_state_change
         self._paused             = False
         _software.notify = self._on_background_result
+        long_term.start_background_summary(str(get_app_config_value("gemini_api_key", "") or "").strip())
+        start_alarm_loop(self._on_background_result)
 
     def _on_pause_toggle(self, paused: bool):
         self._paused = paused
@@ -925,6 +952,12 @@ class JarvisLive:
         parts = [time_ctx, user_ctx]
         if mem_str:
             parts.append(mem_str + "\n\n")
+        try:
+            past = long_term.recent_context()
+            if past:
+                parts.append(past + "\n\n")
+        except Exception:
+            pass
         parts.append(sys_p)
 
         extra = {}
@@ -971,6 +1004,16 @@ class JarvisLive:
                     update_memory({cat: {key: {"value": val}}})
                     print(f"[Memory] 💾 {cat}/{key} = {val}")
                 result = "ok"
+
+            elif name == "recall_memory":
+                result = await loop.run_in_executor(None, lambda: long_term.recall(args.get("query", "")))
+
+            elif name == "forget_conversations":
+                result = long_term.clear_history()
+
+            elif name == "windows_control":
+                result = await loop.run_in_executor(None, lambda: windows_control(
+                    args.get("action", ""), args.get("text", ""), args.get("title", ""), str(args.get("value", ""))))
 
             elif name == "set_user_name":
                 result = set_user_name(args.get("name", ""))
@@ -1367,11 +1410,13 @@ class JarvisLive:
 
                             full_in = " ".join(in_buf).strip()
                             if full_in:
+                                long_term.log_turn("user", full_in)
                                 self.ui.write_log(f"Siz: {full_in}")
                             in_buf = []
 
                             full_out = " ".join(out_buf).strip()
                             if full_out:
+                                long_term.log_turn("assistant", full_out)
                                 self.ui.write_log(f"JARVIS: {full_out}")
                                 if output_noise_samples:
                                     self.ui.write_debug(

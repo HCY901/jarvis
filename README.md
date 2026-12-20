@@ -10,3 +10,6 @@ Yönetici yetkisiyle başlatmak için `run_admin.bat`.
 
 ## Güncelleme
 Program açılışta yeni sürümü kontrol eder ve sorarak günceller. Ayarların (`config/api_keys.json`) ve hafızan (`memory/*.json`) korunur.
+
+## Hafıza ve gizlilik
+Konuşmalar yalnızca bu bilgisayarda `memory/conversations.jsonl` ve `memory/episodes.json` dosyalarına kaydedilir; hiçbir yere gönderilmez (özetleme için metin, kullanıcının kendi Gemini anahtarıyla Google API'sine gider). JARVIS'e "konuşma geçmişimi sil" diyerek veya bu dosyaları silerek temizleyebilirsiniz.
