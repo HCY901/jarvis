@@ -44,6 +44,7 @@ from actions.software import install_program
 from actions import software as _software
 from actions.web import web_research
 from actions.computer import computer_control
+from actions.diagnostics import diagnose_system
 from actions.mail import send_email, read_emails, configure_email
 
 # ── Paths ───────────────────────────────────────────────────────────────────
@@ -427,6 +428,22 @@ TOOL_DECLARATIONS = [
                 "seconds": {"type": "NUMBER", "description": "wait süresi; shutdown/restart için gecikme (saniye)"}
             },
             "required": ["action"]
+        }
+    },
+    {
+        "name": "diagnose_system",
+        "description": (
+            "Bilgisayarın ve JARVIS'in kendi sorunlarını teşhis eder: mikrofon (izinler, cihazlar, ses seviyesi testi), "
+            "hoparlör, internet ve Gemini anahtarı/sürüm durumu. Kullanıcı 'beni duymuyor', 'ses yok', 'mikrofon çalışmıyor', "
+            "'neden çalışmıyor', 'ayarlara bak' dediğinde HEMEN bunu çağır, sonucu yorumla ve çözümü söyle. "
+            "open_settings=true ile ilgili Windows ayar sayfasını da açar."
+        ),
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "topic": {"type": "STRING", "description": "microphone | speaker | internet | app | all"},
+                "open_settings": {"type": "BOOLEAN", "description": "true ise ilgili Windows ayar sayfasını açar"}
+            }
         }
     },
     {
@@ -1036,6 +1053,12 @@ class JarvisLive:
                         args.get("button", "left") or "left", int(args.get("clicks", 1) or 1),
                         int(args.get("amount", 3) or 3), float(args.get("seconds", 1) or 1)))
                 result = r or "Tamam."
+
+            elif name == "diagnose_system":
+                r = await loop.run_in_executor(
+                    None, lambda: diagnose_system(
+                        args.get("topic", "all"), bool(args.get("open_settings", False))))
+                result = r or "Teşhis tamamlandı."
 
             elif name == "send_email":
                 r = await loop.run_in_executor(
