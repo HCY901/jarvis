@@ -61,12 +61,44 @@ RECV_SAMPLE_RATE = 24000
 CHUNK_SIZE       = 1024
 
 
-def _open_input_stream():
+def _input_candidates() -> list:
+    """Denenecek mikrofonlar: önce Windows varsayılanı, sonra diğer giriş cihazları."""
+    order = []
+    try:
+        default_in = sd.default.device[0]
+        if default_in is not None and default_in >= 0:
+            order.append(int(default_in))
+    except Exception:
+        pass
+    try:
+        for idx, dev in enumerate(sd.query_devices()):
+            if dev["max_input_channels"] > 0 and idx not in order:
+                order.append(idx)
+    except Exception:
+        pass
+    return order or [None]
+
+
+def _open_input_stream(device=None):
     stream = sd.RawInputStream(
         samplerate=SEND_SAMPLE_RATE, channels=CHANNELS, dtype="int16",
-        blocksize=CHUNK_SIZE)
+        blocksize=CHUNK_SIZE, device=device)
     stream.start()
     return stream
+
+
+def _device_name(device) -> str:
+    try:
+        return sd.query_devices(device if device is not None else sd.default.device[0])["name"]
+    except Exception:
+        return "bilinmeyen cihaz"
+
+
+def _peak(data: bytes) -> int:
+    import array
+    samples = array.array("h")
+    samples.frombytes(data[: len(data) // 2 * 2])
+    return max((abs(x) for x in samples), default=0)
 
 
 def _open_output_stream():
@@ -1085,17 +1117,46 @@ class JarvisLive:
 
     async def _listen_audio(self):
         print("[JARVIS] 🎤 Mikrofon başladı")
-        stream = await asyncio.to_thread(_open_input_stream)
+        stream, chosen, last_error = None, None, None
+        for device in _input_candidates():
+            try:
+                stream = await asyncio.to_thread(_open_input_stream, device)
+                chosen = device
+                break
+            except Exception as exc:
+                last_error = exc
+        if stream is None:
+            self.ui.write_log(
+                "ERR: Mikrofon açılamadı — bağlı bir mikrofon yok ya da Windows erişime izin vermiyor. "
+                "Ayarlar > Gizlilik ve güvenlik > Mikrofon bölümünde 'Masaüstü uygulamalarının mikrofona "
+                f"erişmesine izin ver' seçeneğini aç. ({last_error})"
+            )
+            raise RuntimeError(f"Mikrofon açılamadı: {last_error}")
+
+        self.ui.write_log(f"SYS: Mikrofon: {_device_name(chosen)}")
+        started = asyncio.get_event_loop().time()
+        loudest, warned = 0, False
         try:
             while True:
                 raw, _overflow = await asyncio.to_thread(stream.read, CHUNK_SIZE)
                 data = bytes(raw)
+                if not warned:
+                    loudest = max(loudest, _peak(data))
+                    if loudest >= 200:
+                        warned = True  # ses geliyor, sorun yok
+                    elif asyncio.get_event_loop().time() - started > 12:
+                        warned = True
+                        self.ui.write_log(
+                            "ERR: Mikrofondan ses gelmiyor. Windows'ta Ayarlar > Ses > Giriş bölümünden doğru "
+                            "mikrofonu seç, sesini kontrol et ve Gizlilik > Mikrofon iznini aç."
+                        )
                 with self._speaking_lock:
                     jarvis_speaking = self._is_speaking
                 if not jarvis_speaking and not self.ui.muted and not self._paused:
                     await self.out_queue.put({"data": data, "mime_type": "audio/pcm"})
         except Exception as e:
             print(f"[JARVIS] ❌ Mikrofon: {e}")
+            self.ui.write_log(f"ERR: Mikrofon hatası — {e}")
             raise
         finally:
             stream.close()
