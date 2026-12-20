@@ -25,7 +25,16 @@ from google.genai import types  # type: ignore[reportMissingImports]
 
 from app_config import get_app_config_value
 from ui import JarvisUI
-from memory import long_term
+try:
+    from memory import long_term
+except Exception:  # eksik/bozuk dosya programı çökertmesin
+    class long_term:  # type: ignore
+        SESSION_ID = ""
+        log_turn = staticmethod(lambda *a, **k: None)
+        start_background_summary = staticmethod(lambda *a, **k: None)
+        recent_context = staticmethod(lambda *a, **k: "")
+        recall = staticmethod(lambda *a, **k: "Uzun süreli hafıza dosyası eksik; programı güncelle.")
+        clear_history = staticmethod(lambda *a, **k: "Hafıza modülü yüklenemedi.")
 from actions.windows_tools import windows_control, start_alarm_loop
 from memory.memory_manager import (
     load_memory, update_memory, delete_memory, format_memory_for_prompt, get_user_name, set_user_name,

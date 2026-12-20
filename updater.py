@@ -80,8 +80,8 @@ def check_status(timeout: int = 10) -> tuple[str, str]:
 
 
 def _is_protected(rel: str) -> bool:
-    if rel in MEMORY_CODE_FILES:
-        return False
+    if rel in MEMORY_CODE_FILES or (rel.startswith("memory/") and rel.endswith(".py")):
+        return False  # memory/ içindeki tüm .py kod dosyaları güncellenir (yeni dosyalar dahil)
     return any(rel == p.rstrip("/") or rel.startswith(p) for p in PROTECTED_PREFIXES)
 
 
