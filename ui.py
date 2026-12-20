@@ -682,18 +682,42 @@ class JarvisUI:
         threading.Thread(target=worker, daemon=True).start()
 
     def _prompt_update(self, new_version: str):
-        from tkinter import messagebox
+        """Güncelleme sorusu: tam ekran pencerenin ARKASINDA kalmaması için uygulama içi panel."""
         import updater
-        self.root.attributes("-topmost", False)
-        answer = messagebox.askyesno(
-            "JARVIS Güncelleme",
-            f"Yeni sürüm var: {new_version} (şu an: {updater.local_version()}).\n\n"
-            "Şimdi güncellensin mi? Ayarların ve hafızan korunur, program yeniden başlar.",
-            parent=self.root,
-        )
-        if not answer:
-            self.write_log("SYS: Güncelleme ertelendi.")
+        if getattr(self, "_update_prompt", None) is not None:
             return
+        frame = tk.Frame(self.root, bg="#00080d", highlightbackground=C_GOLD, highlightthickness=2)
+        self._update_prompt = frame
+        frame.place(relx=0.5, rely=0.5, anchor="center", width=560, height=230)
+        frame.lift()
+        tk.Label(frame, text="◈ YENİ SÜRÜM VAR", fg=C_GOLD, bg="#00080d",
+                 font=font_display(18)).pack(pady=(24, 6))
+        tk.Label(frame, text=f"v{updater.local_version()}  →  v{new_version}", fg=C_TEXT, bg="#00080d",
+                 font=font_body_bold(13)).pack()
+        tk.Label(frame, text="Ayarların ve hafızan korunur; program yeniden başlar.", fg=C_MID, bg="#00080d",
+                 font=font_body(11)).pack(pady=(6, 14))
+        row = tk.Frame(frame, bg="#00080d")
+        row.pack()
+
+        def close():
+            frame.destroy()
+            self._update_prompt = None
+
+        def accept():
+            close()
+            self._run_update()
+
+        def later():
+            close()
+            self.write_log("SYS: Güncelleme ertelendi. Sarı GÜNCELLE butonuyla istediğin zaman alabilirsin.")
+
+        tk.Button(row, text="▸ ŞİMDİ GÜNCELLE", command=accept, bg=C_BG, fg=C_GOLD, activebackground="#332b00",
+                  font=font_body_bold(12), borderwidth=0, padx=20, pady=8, cursor="hand2").pack(side="left", padx=8)
+        tk.Button(row, text="SONRA", command=later, bg="#08111a", fg=C_MID, activebackground="#10202b",
+                  font=font_body_bold(12), borderwidth=0, padx=20, pady=8, cursor="hand2").pack(side="left", padx=8)
+
+    def _run_update(self):
+        import updater
         self.write_log("SYS: Güncelleme başlıyor, lütfen bekle...")
 
         def run():

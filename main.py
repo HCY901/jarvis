@@ -1221,7 +1221,11 @@ class JarvisLive:
         loudest, any_signal, warned = 0, False, False
         last_cfg_check = started
         while True:
-            raw, _overflow = await asyncio.to_thread(stream.read, CHUNK_SIZE)
+            try:
+                raw, _overflow = await asyncio.to_thread(stream.read, CHUNK_SIZE)
+            except Exception as exc:
+                self.ui.write_debug(f"Mikrofon okunamadı ({exc})", level="WARN")
+                return "error"
             data = bytes(raw)
             now = loop.time()
 
@@ -1252,54 +1256,69 @@ class JarvisLive:
                 await self.out_queue.put({"data": data, "mime_type": "audio/pcm"})
 
     async def _listen_audio(self):
+        """Mikrofon sorunları oturumu ASLA düşürmez: cihazlar sırayla denenir, hiçbiri olmazsa yazılı sohbet sürer."""
         print("[JARVIS] 🎤 Mikrofon başladı")
-        try:
-            while True:
-                preferred = _preferred_mic_name()
-                candidates = _input_candidates()
-                opened_any, last_error, outcome = False, None, ""
-                for position, device in enumerate(candidates):
-                    try:
-                        stream = await asyncio.to_thread(_open_input_stream, device)
-                    except Exception as exc:
-                        last_error = exc
-                        continue
-                    opened_any = True
-                    self.ui.write_log(f"SYS: Mikrofon: {_device_name(device)}")
-                    can_switch = position < len(candidates) - 1
-                    try:
-                        outcome = await self._pump_mic(stream, device, can_switch, preferred)
-                    finally:
-                        stream.close()
-                    if outcome == "dead":
-                        self.ui.write_log(f"SYS: {_device_name(device)} sessiz, başka mikrofon deneniyor...")
-                        continue
-                    break  # 'changed': baştan seç
+        failures_logged = 0
+        while True:
+            preferred = _preferred_mic_name()
+            candidates = _input_candidates()
+            silent_devices: list = []
+            outcome = ""
 
-                if outcome == "changed":
-                    self.ui.write_log("SYS: Mikrofon seçimi değişti, yeniden başlatılıyor...")
+            for position, device in enumerate(candidates):
+                try:
+                    stream = await asyncio.to_thread(_open_input_stream, device)
+                except Exception as exc:
+                    self.ui.write_debug(f"Mikrofon açılamadı: {_device_name(device)} ({exc})", level="WARN")
                     continue
-                if not opened_any:
-                    self.ui.write_log(
-                        "ERR: Mikrofon açılamadı — bağlı bir mikrofon yok ya da Windows erişime izin vermiyor. "
-                        "Ayarlar > Gizlilik ve güvenlik > Mikrofon bölümünde 'Masaüstü uygulamalarının mikrofona "
-                        f"erişmesine izin ver' seçeneğini aç. ({last_error})"
-                    )
-                    raise RuntimeError(f"Mikrofon açılamadı: {last_error}")
-                # Tüm cihazlar sessizdi: ilk adayla devam et ve kullanıcıyı uyar
+                self.ui.write_log(f"SYS: Mikrofon: {_device_name(device)}")
+                can_switch = position < len(candidates) - 1
+                try:
+                    outcome = await self._pump_mic(stream, device, can_switch, preferred)
+                except Exception as exc:  # beklenmedik hata: bu cihazı atla
+                    self.ui.write_debug(f"Mikrofon hatası: {exc}", level="WARN")
+                    outcome = "error"
+                finally:
+                    try:
+                        stream.close()
+                    except Exception:
+                        pass
+                if outcome == "changed":
+                    break
+                if outcome == "dead":
+                    silent_devices.append(device)
+                    self.ui.write_log(f"SYS: {_device_name(device)} sessiz, başka mikrofon deneniyor...")
+                else:
+                    self.ui.write_log(f"SYS: {_device_name(device)} çalışmıyor, başka mikrofon deneniyor...")
+
+            if outcome == "changed":
+                self.ui.write_log("SYS: Mikrofon seçimi değişti, yeniden başlatılıyor...")
+                continue
+
+            if silent_devices:
+                # Okunabilen ama sessiz cihazlar var: ilkiyle devam et ve kullanıcıyı uyar
                 self.ui.write_log(
                     "ERR: Hiçbir mikrofondan ses gelmiyor. Mikrofon fiziksel olarak kapalı/sessizde olabilir "
-                    "ya da Windows izni kapalı. 'mikrofonumu kontrol et' de."
+                    "ya da Windows izni kapalı. Yazarak 'mikrofonumu kontrol et' de."
                 )
-                stream = await asyncio.to_thread(_open_input_stream, candidates[0])
                 try:
-                    outcome = await self._pump_mic(stream, candidates[0], False, preferred)
-                finally:
-                    stream.close()
-        except Exception as e:
-            print(f"[JARVIS] ❌ Mikrofon: {e}")
-            self.ui.write_log(f"ERR: Mikrofon hatası — {e}")
-            raise
+                    stream = await asyncio.to_thread(_open_input_stream, silent_devices[0])
+                    try:
+                        await self._pump_mic(stream, silent_devices[0], False, preferred)
+                    finally:
+                        stream.close()
+                except Exception as exc:
+                    self.ui.write_debug(f"Mikrofon hatası: {exc}", level="WARN")
+                continue
+
+            # Hiç çalışan mikrofon yok: oturum açık kalır, yazılı sohbet çalışır; periyodik yeniden dene
+            if failures_logged < 2:
+                failures_logged += 1
+                self.ui.write_log(
+                    "ERR: Çalışan bir mikrofon bulunamadı. Yazarak sohbet edebilirsin. Windows'ta mikrofonun bağlı "
+                    "olduğunu ve Gizlilik > Mikrofon iznini kontrol et; 'mikrofonumu kontrol et' yazarsan bakarım."
+                )
+            await asyncio.sleep(20)
 
     async def _receive_audio(self):
         print("[JARVIS] 👂 Alım başladı")
