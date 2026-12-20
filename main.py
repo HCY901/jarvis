@@ -929,9 +929,9 @@ class JarvisLive:
 
         extra = {}
         if getattr(self, "_use_safety_settings", True):
-            # Gereksiz engellemeyi azalt (yalnızca yüksek riskli içerik engellenir)
+            # Gemini içerik filtresi eşiklerini en düşüğe çek (resmi API ayarı)
             extra["safety_settings"] = [
-                types.SafetySetting(category=cat, threshold="BLOCK_ONLY_HIGH")
+                types.SafetySetting(category=cat, threshold="BLOCK_NONE")
                 for cat in ("HARM_CATEGORY_HARASSMENT", "HARM_CATEGORY_HATE_SPEECH",
                             "HARM_CATEGORY_SEXUALLY_EXPLICIT", "HARM_CATEGORY_DANGEROUS_CONTENT")
             ]
