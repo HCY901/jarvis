@@ -927,7 +927,17 @@ class JarvisLive:
             parts.append(mem_str + "\n\n")
         parts.append(sys_p)
 
+        extra = {}
+        if getattr(self, "_use_safety_settings", True):
+            # Gereksiz engellemeyi azalt (yalnızca yüksek riskli içerik engellenir)
+            extra["safety_settings"] = [
+                types.SafetySetting(category=cat, threshold="BLOCK_ONLY_HIGH")
+                for cat in ("HARM_CATEGORY_HARASSMENT", "HARM_CATEGORY_HATE_SPEECH",
+                            "HARM_CATEGORY_SEXUALLY_EXPLICIT", "HARM_CATEGORY_DANGEROUS_CONTENT")
+            ]
+
         return types.LiveConnectConfig(
+            **extra,
             response_modalities=["AUDIO"],
             output_audio_transcription={},
             input_audio_transcription={},
@@ -1436,6 +1446,7 @@ class JarvisLive:
                     self.out_queue      = asyncio.Queue(maxsize=10)
 
                     print("[JARVIS] ✅ Bağlandı.")
+                    self._connect_failures = 0
                     self.ui.set_state("LISTENING")
                     self.ui.write_log("SYS: JARVIS hazır. Dinliyorum...")
 
@@ -1447,6 +1458,13 @@ class JarvisLive:
             except Exception as e:
                 print(f"[JARVIS] ⚠️ {e}")
                 traceback.print_exc()
+                self._connect_failures = getattr(self, "_connect_failures", 0) + 1
+                if getattr(self, "_use_safety_settings", True) and (
+                    "safety" in str(e).lower() or self._connect_failures >= 2
+                ):
+                    # Model güvenlik ayarını kabul etmiyorsa onsuz yeniden bağlan
+                    self._use_safety_settings = False
+                    print("[JARVIS] Güvenlik ayarları kapatıldı, yeniden deneniyor.")
                 self.set_speaking(False)
                 self.ui.write_log(f"ERR: JARVIS baglantisi kesildi veya internete ulasilamiyor — {e}")
                 self.ui.set_state("ERROR")
