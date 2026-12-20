@@ -133,6 +133,27 @@ def delete_memory(category: str = "", key: str = "", match_text: str = "") -> st
     return "Eslestigim bir hafiza kaydi bulamadim."
 
 
+def get_user_name(memory: dict | None = None) -> str:
+    mem = memory if memory is not None else load_memory()
+    identity = mem.get("identity", {}) if isinstance(mem, dict) else {}
+    if isinstance(identity, dict):
+        for key in ("name", "user_name", "ad", "isim"):
+            val = identity.get(key)
+            if isinstance(val, dict):
+                val = val.get("value")
+            if val and str(val).strip():
+                return str(val).strip()
+    return ""
+
+
+def set_user_name(name: str) -> str:
+    name = " ".join((name or "").split()).strip()
+    if not name:
+        return "Ad boş olamaz."
+    update_memory({"identity": {"name": {"value": name}}})
+    return f"Kullanıcı adı kaydedildi: {name}"
+
+
 def format_memory_for_prompt(memory: dict) -> str:
     if not memory:
         return ""

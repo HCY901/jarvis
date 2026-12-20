@@ -547,6 +547,7 @@ class JarvisUI:
         }
         self.setup_frame = None
         self.api_entry = None
+        self.name_entry = None
 
         # ── Callbacks ────────────────────────────────────────────────────────
         self.on_text_command = None
@@ -2139,7 +2140,7 @@ class JarvisUI:
         subtitle = (
             "Gemini ayarlarınızı güncelleyin."
             if edit_mode else
-            "Başlamak için Gemini API anahtarınızı girin."
+            "Adını ve Gemini API anahtarını gir."
         )
         config = load_app_config()
 
@@ -2147,8 +2148,23 @@ class JarvisUI:
                  fg=C_PRI, bg="#00080d", font=font_display(20)).pack(pady=(28, 6))
         tk.Label(self.setup_frame, text=subtitle,
                  fg=C_MID, bg="#00080d", font=font_body(13)).pack(pady=(0, 14))
+        tk.Label(self.setup_frame, text="ADIN (sana nasıl hitap edeyim?)",
+                 fg=C_PRI, bg="#00080d", font=font_body(12)).pack(pady=(8, 4))
+        self.name_entry = tk.Entry(
+            self.setup_frame, width=60,
+            fg=C_TEXT, bg="#000d12", insertbackground=C_TEXT,
+            borderwidth=0, font=font_body(14))
+        self.name_entry.pack(pady=(0, 8), ipady=5)
+        try:
+            from memory.memory_manager import get_user_name
+            current_name = get_user_name()
+            if current_name:
+                self.name_entry.insert(0, current_name)
+        except Exception:
+            pass
+
         tk.Label(self.setup_frame, text="GEMINI API ANAHTARI",
-                 fg=C_DIM, bg="#00080d", font=font_body(12)).pack(pady=(8, 4))
+                 fg=C_PRI, bg="#00080d", font=font_body(12)).pack(pady=(8, 4))
 
         self.api_entry = tk.Entry(
             self.setup_frame, width=60,
@@ -2179,6 +2195,13 @@ class JarvisUI:
         key = self.api_entry.get().strip() if self.api_entry else ""
         if not key:
             return
+        user_name = self.name_entry.get().strip() if getattr(self, "name_entry", None) else ""
+        if user_name:
+            try:
+                from memory.memory_manager import set_user_name
+                set_user_name(user_name)
+            except Exception:
+                pass
         save_app_config(
             {
                 "gemini_api_key": key,

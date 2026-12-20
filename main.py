@@ -25,7 +25,9 @@ from google.genai import types  # type: ignore[reportMissingImports]
 
 from app_config import get_app_config_value
 from ui import JarvisUI
-from memory.memory_manager import load_memory, update_memory, delete_memory, format_memory_for_prompt
+from memory.memory_manager import (
+    load_memory, update_memory, delete_memory, format_memory_for_prompt, get_user_name, set_user_name,
+)
 from actions.open_app import open_app
 from actions.sys_info  import sys_info
 from actions.calendar import get_calendar_events, add_calendar_event, delete_calendar_event
@@ -572,6 +574,17 @@ TOOL_DECLARATIONS = [
         }
     },
     {
+        "name": "set_user_name",
+        "description": "Kullanıcının adını kaydeder; ona bundan sonra bu adla hitap edersin. Ad öğrenince veya değişince çağır.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "name": {"type": "STRING", "description": "Kullanıcının adı, örn. 'Ayşe'"}
+            },
+            "required": ["name"]
+        }
+    },
+    {
         "name": "delete_memory",
         "description": (
             "Kalici hafizadaki bir kaydi siler. "
@@ -836,7 +849,17 @@ class JarvisLive:
         now     = datetime.datetime.now()
         time_ctx = f"[ŞU ANKİ ZAMAN]\n{tr_date(now, with_day=True)} — {now.strftime('%H:%M')}\n\n"
 
-        parts = [time_ctx]
+        user_name = get_user_name(memory)
+        if user_name:
+            user_ctx = f"[KULLANICI]\nAdı: {user_name}. Ona adıyla hitap et.\n\n"
+        else:
+            user_ctx = (
+                "[KULLANICI]\nKullanıcının adını henüz bilmiyorsun. İlk konuşmada kendini kısaca tanıt ve "
+                "adını sor; adı söyleyince set_user_name aracını çağır ve ona adıyla hitap etmeye başla. "
+                "Kullanıcı adını sonradan değiştirmek isterse yine set_user_name kullan.\n\n"
+            )
+
+        parts = [time_ctx, user_ctx]
         if mem_str:
             parts.append(mem_str + "\n\n")
         parts.append(sys_p)
@@ -875,6 +898,9 @@ class JarvisLive:
                     update_memory({cat: {key: {"value": val}}})
                     print(f"[Memory] 💾 {cat}/{key} = {val}")
                 result = "ok"
+
+            elif name == "set_user_name":
+                result = set_user_name(args.get("name", ""))
 
             elif name == "delete_memory":
                 result = delete_memory(
